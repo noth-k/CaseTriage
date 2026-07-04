@@ -1,0 +1,16 @@
+seeds/
+verify.py
+adjudicate.py
+.git/
+.gitignore
+README.md
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+.env
+.env.*
+.aws-sam/
+.vscode/
+.idea/

@@ -1,0 +1,285 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >
+  Appeal Bot — full stack: DynamoDB tables, S3 bucket, SQS queues,
+  ECR repository, Lambda function (container image), IAM role,
+  and SQS-to-Lambda event source mappings.
+
+Parameters:
+  Environment:
+    Type: String
+    Default: prod
+    AllowedValues: [dev, prod]
+  BedrockModelId:
+    Type: String
+    Default: anthropic.claude-3-5-sonnet-20241022-v2:0
+  LambdaImageUri:
+    Type: String
+    Description: >
+      Full ECR image URI for the appeal-bot Lambda function,
+      e.g. 123456789012.dkr.ecr.ap-southeast-1.amazonaws.com/appeal-bot:latest.
+      Build and push the image before deploying this stack.
+
+Resources:
+
+  # ── S3 ────────────────────────────────────────────────────────────────────
+  AppealDocumentsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub appeal-bot-documents-${AWS::AccountId}-${Environment}
+      VersioningConfiguration:
+        Status: Enabled
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  # ── DynamoDB ──────────────────────────────────────────────────────────────
+  AppealsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: Appeals
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: case_ref_id
+          AttributeType: S
+        - AttributeName: uen
+          AttributeType: S
+      KeySchema:
+        - AttributeName: case_ref_id
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: uen-index
+          KeySchema:
+            - AttributeName: uen
+              KeyType: HASH
+          Projection:
+            ProjectionType: KEYS_ONLY
+
+  AppealDecisionsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: AppealDecisions
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: case_ref_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: case_ref_id
+          KeyType: HASH
+
+  AppealDocumentsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: AppealDocuments
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: case_ref_id
+          AttributeType: S
+        - AttributeName: document_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: case_ref_id
+          KeyType: HASH
+        - AttributeName: document_id
+          KeyType: RANGE
+
+  ResourceLedgerTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: ResourceLedger
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: resource_type
+          AttributeType: S
+      KeySchema:
+        - AttributeName: resource_type
+          KeyType: HASH
+
+  LedgerEntriesTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: LedgerEntries
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: case_ref_id
+          AttributeType: S
+        - AttributeName: entry_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: case_ref_id
+          KeyType: HASH
+        - AttributeName: entry_id
+          KeyType: RANGE
+
+  PriorityListTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: PriorityList
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: case_ref_id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: case_ref_id
+          KeyType: HASH
+
+  # ── SQS ───────────────────────────────────────────────────────────────────
+  AppealSubmissionsHighQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: appeal-submissions-high
+      VisibilityTimeout: 300
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt AppealSubmissionsHighDLQ.Arn
+        maxReceiveCount: 3
+
+  AppealSubmissionsHighDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: appeal-submissions-high-dlq
+      MessageRetentionPeriod: 1209600
+
+  AppealSubmissionsNormalQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: appeal-submissions-normal
+      VisibilityTimeout: 300
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt AppealSubmissionsNormalDLQ.Arn
+        maxReceiveCount: 3
+
+  AppealSubmissionsNormalDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: appeal-submissions-normal-dlq
+      MessageRetentionPeriod: 1209600
+
+  # ── ECR ───────────────────────────────────────────────────────────────────
+  AppealBotRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: appeal-bot
+      ImageScanningConfiguration:
+        ScanOnPush: true
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {
+            "rules": [{
+              "rulePriority": 1,
+              "description": "Keep last 5 images",
+              "selection": { "tagStatus": "any", "countType": "imageCountMoreThan", "countNumber": 5 },
+              "action": { "type": "expire" }
+            }]
+          }
+
+  # ── IAM ───────────────────────────────────────────────────────────────────
+  AppealBotLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub appeal-bot-lambda-role-${Environment}
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: AppealBotPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: DynamoDB
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:Query
+                  - dynamodb:Scan
+                  - dynamodb:TransactWriteItems
+                Resource:
+                  - !GetAtt AppealsTable.Arn
+                  - !Sub ${AppealsTable.Arn}/index/*
+                  - !GetAtt AppealDecisionsTable.Arn
+                  - !GetAtt AppealDocumentsTable.Arn
+                  - !GetAtt ResourceLedgerTable.Arn
+                  - !GetAtt LedgerEntriesTable.Arn
+              - Sid: S3Read
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:ListBucket
+                Resource:
+                  - !GetAtt AppealDocumentsBucket.Arn
+                  - !Sub ${AppealDocumentsBucket.Arn}/*
+              - Sid: Bedrock
+                Effect: Allow
+                Action:
+                  - bedrock:InvokeModel
+                  - bedrock:InvokeModelWithResponseStream
+                Resource: !Sub arn:aws:bedrock:${AWS::Region}::foundation-model/${BedrockModelId}
+              - Sid: SQSConsume
+                Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource:
+                  - !GetAtt AppealSubmissionsHighQueue.Arn
+                  - !GetAtt AppealSubmissionsNormalQueue.Arn
+
+  # ── Lambda ────────────────────────────────────────────────────────────────
+  AppealBotFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: !Sub appeal-bot-${Environment}
+      PackageType: Image
+      Code:
+        ImageUri: !Ref LambdaImageUri
+      Role: !GetAtt AppealBotLambdaRole.Arn
+      Timeout: 300
+      MemorySize: 512
+      Environment:
+        Variables:
+          AWS_REGION_NAME: !Ref AWS::Region
+          S3_BUCKET: !Ref AppealDocumentsBucket
+          BEDROCK_MODEL_ID: !Ref BedrockModelId
+
+  # ── Event Source Mappings ─────────────────────────────────────────────────
+  HighQueueMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt AppealSubmissionsHighQueue.Arn
+      FunctionName: !GetAtt AppealBotFunction.Arn
+      BatchSize: 5
+      FunctionResponseTypes:
+        - ReportBatchItemFailures
+
+  NormalQueueMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt AppealSubmissionsNormalQueue.Arn
+      FunctionName: !GetAtt AppealBotFunction.Arn
+      BatchSize: 5
+      FunctionResponseTypes:
+        - ReportBatchItemFailures
+
+Outputs:
+  S3BucketName:
+    Value: !Ref AppealDocumentsBucket
+    Description: S3 bucket for appeal documents and policies
+  AppealBotFunctionArn:
+    Value: !GetAtt AppealBotFunction.Arn
+  HighQueueUrl:
+    Value: !Ref AppealSubmissionsHighQueue
+    Description: Set as SQS_APPEALS_HIGH_URL in biz-support-sync
+  NormalQueueUrl:
+    Value: !Ref AppealSubmissionsNormalQueue
+    Description: Set as SQS_APPEALS_NORMAL_URL in biz-support-sync
+  ECRRepositoryUri:
+    Value: !Sub ${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/appeal-bot
+    Description: Push appeal-bot Docker image here before deploying

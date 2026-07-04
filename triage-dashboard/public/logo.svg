@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-labelledby="title desc">
+  <title id="title">CaseTriage app icon</title>
+  <desc id="desc">Tilted balance scale on a dark navy rounded-square background.</desc>
+
+  <!-- Background -->
+  <rect width="512" height="512" rx="96" fill="#0f172a"/>
+
+  <!-- Icon scaled 4x from 128px baseline, centered -->
+  <g transform="translate(0, 0) scale(4)">
+    <!-- Central post and base -->
+    <g fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M64 44 L64 108"/>
+      <path d="M44 108 L84 108"/>
+    </g>
+
+    <!-- Tilted beam and pans -->
+    <g transform="rotate(-12 64 44)">
+      <line x1="20" y1="44" x2="108" y2="44" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+      <line x1="20" y1="44" x2="20" y2="56" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+      <line x1="108" y1="44" x2="108" y2="56" stroke="#ffffff" stroke-width="6" stroke-linecap="round"/>
+      <circle cx="20" cy="60" r="10" fill="#60a5fa"/>
+      <circle cx="108" cy="60" r="10" fill="#ffffff" opacity="0.35"/>
+    </g>
+  </g>
+</svg>

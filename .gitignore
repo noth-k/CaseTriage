@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+dist/
+.env
+.env.*
+!.env.example
+
+# Node
+node_modules/
+.next/
+out/
+.vercel/
+
+# AWS / CDK artifacts
+cdk.out/
+*.cfn.json
+
+# macOS
+.DS_Store
+
+# IDE
+.idea/
+.vscode/
